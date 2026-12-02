@@ -20,6 +20,7 @@ This folder contains a standalone 3D physics script ([run_3d_physics_demo.py](ru
    ```bash
    python3 -m pip install -e . pybullet
    ```
+   *(If your environment has an older `pip` or offline editable issues, you can also install dependencies directly without `-e .`: `python3 -m pip install numpy scipy scikit-learn matplotlib pyyaml pybullet` — `run_3d_physics_demo.py` automatically adds `src/` to `sys.path`.)*
 
 4. **Run the 3D Physics Demo**
    ```bash

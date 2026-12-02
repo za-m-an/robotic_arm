@@ -8,12 +8,20 @@ attempt to grasp the object, miss on Attempt 1, measure the error with its
 hand-mounted LiDAR ray, learn online, and succeed on Attempt 2+.
 """
 
+# ruff: noqa: E402
+
 from __future__ import annotations
 
 import argparse
 import os
+import sys
 import time
 from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_SRC_DIR = _REPO_ROOT / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
 
 import numpy as np
 
