@@ -2,22 +2,42 @@
 
 A low-memory, deterministic, few-shot online grasp-learning system for a robotic arm equipped with a hand-mounted LiDAR sensor. The system learns from as little as one failed grasp attempt using a Kalman-style constant-bias estimator paired with a Gaussian Process residual model.
 
-## Setup
+## Quick Start (Copy-Paste by OS)
 
+### Windows (PowerShell)
+```powershell
+git clone https://github.com/za-m-an/robotic_arm.git
+cd robotic_arm
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]" pybullet
+python the_construct/run_3d_physics_demo.py --episodes 5
+```
+
+### Linux
 ```bash
-cd robot_learning
+git clone https://github.com/za-m-an/robotic_arm.git
+cd robotic_arm
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e ".[dev]"
+python3 -m pip install --upgrade pip
+python3 -m pip install -e ".[dev]" pybullet
+python3 the_construct/run_3d_physics_demo.py --episodes 5
 ```
 
-Optional headless PyBullet backend (`p.DIRECT` only):
-
+### macOS (MacBook)
 ```bash
-pip install -e ".[dev,pybullet]"
+git clone https://github.com/za-m-an/robotic_arm.git
+cd robotic_arm
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install --upgrade pip
+python3 -m pip install -e ".[dev]" pybullet
+python3 the_construct/run_3d_physics_demo.py --episodes 5
 ```
 
-Verify code quality and tests:
+Verify code quality and tests (Linux/macOS):
 
 ```bash
 ./scripts/check.sh
