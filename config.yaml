@@ -58,3 +58,13 @@ controller:
 benchmark:
   num_episodes: 500
   output_plot_path: "outputs/learning_curve.png"
+
+dataset:
+  num_episodes: 2000
+  dataset_path: "data/real_sim_dataset.jsonl"
+  nonlinear_sag: 0.015
+  outlier_prob: 0.05
+  outlier_scale: 0.04
+  visualization_png: "outputs/system_visualization.png"
+  animation_gif: "outputs/grasp_animation.gif"
+  animation_episodes: 4

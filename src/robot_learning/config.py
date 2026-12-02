@@ -200,6 +200,32 @@ class BenchmarkConfig:
 
 
 @dataclass(frozen=True)
+class DatasetConfig:
+    """Realistic dataset generation and visualization settings."""
+
+    num_episodes: int = 2000
+    dataset_path: str = "data/real_sim_dataset.jsonl"
+    nonlinear_sag: float = 0.015
+    outlier_prob: float = 0.05
+    outlier_scale: float = 0.04
+    visualization_png: str = "outputs/system_visualization.png"
+    animation_gif: str = "outputs/grasp_animation.gif"
+    animation_episodes: int = 4
+
+    def validate(self) -> None:
+        if self.num_episodes < 1:
+            raise ValueError("dataset.num_episodes must be >= 1")
+        if not self.dataset_path:
+            raise ValueError("dataset.dataset_path must be non-empty")
+        if not (0.0 <= self.outlier_prob <= 1.0):
+            raise ValueError("dataset.outlier_prob must be in [0, 1]")
+        if self.outlier_scale < 0.0:
+            raise ValueError("dataset.outlier_scale must be >= 0")
+        if self.animation_episodes < 1:
+            raise ValueError("dataset.animation_episodes must be >= 1")
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """Top-level application configuration."""
 
@@ -212,6 +238,7 @@ class AppConfig:
     corrector: CorrectorConfig = field(default_factory=CorrectorConfig)
     controller: ControllerConfig = field(default_factory=ControllerConfig)
     benchmark: BenchmarkConfig = field(default_factory=BenchmarkConfig)
+    dataset: DatasetConfig = field(default_factory=DatasetConfig)
 
     def validate(self) -> None:
         if self.seed < 0:
@@ -224,6 +251,7 @@ class AppConfig:
         self.corrector.validate()
         self.controller.validate()
         self.benchmark.validate()
+        self.dataset.validate()
 
 
 def load_config(path: str | Path) -> AppConfig:
@@ -243,6 +271,7 @@ def load_config(path: str | Path) -> AppConfig:
     corr_raw = raw.get("corrector", {})
     ctrl_raw = raw.get("controller", {})
     bench_raw = raw.get("benchmark", {})
+    ds_raw = raw.get("dataset", {})
 
     sim = SimConfig(
         backend=str(sim_raw.get("backend", "numpy")),
@@ -331,6 +360,19 @@ def load_config(path: str | Path) -> AppConfig:
         output_plot_path=str(bench_raw.get("output_plot_path", "outputs/learning_curve.png")),
     )
 
+    dataset = DatasetConfig(
+        num_episodes=int(ds_raw.get("num_episodes", 2000)),
+        dataset_path=str(ds_raw.get("dataset_path", "data/real_sim_dataset.jsonl")),
+        nonlinear_sag=float(ds_raw.get("nonlinear_sag", 0.015)),
+        outlier_prob=float(ds_raw.get("outlier_prob", 0.05)),
+        outlier_scale=float(ds_raw.get("outlier_scale", 0.04)),
+        visualization_png=str(
+            ds_raw.get("visualization_png", "outputs/system_visualization.png")
+        ),
+        animation_gif=str(ds_raw.get("animation_gif", "outputs/grasp_animation.gif")),
+        animation_episodes=int(ds_raw.get("animation_episodes", 4)),
+    )
+
     cfg = AppConfig(
         seed=int(raw.get("seed", 42)),
         sim=sim,
@@ -341,6 +383,7 @@ def load_config(path: str | Path) -> AppConfig:
         corrector=corrector,
         controller=controller,
         benchmark=benchmark,
+        dataset=dataset,
     )
     cfg.validate()
     return cfg

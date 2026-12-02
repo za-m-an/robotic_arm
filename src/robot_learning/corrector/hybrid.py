@@ -63,9 +63,8 @@ class HybridCorrector(Corrector):
         # Recompute residuals relative to the latest bias estimate so the GP models
         # only the remaining position-dependent distortion.
         current_bias = self.bias.predict(attempt.object_estimate)
-        self.gp.reset()
-        for pos, tgt in zip(self._raw_positions, self._raw_targets, strict=True):
-            self.gp.update_target(pos, tgt - current_bias)
+        residuals = [tgt - current_bias for tgt in self._raw_targets]
+        self.gp.replace_all_targets(self._raw_positions, residuals)
 
     def uncertainty(self, position: FloatArray) -> FloatArray:
         bias_std = self.bias.uncertainty(position)

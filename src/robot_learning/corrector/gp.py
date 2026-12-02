@@ -32,6 +32,8 @@ class GPCorrector(Corrector):
         self._models: list[GaussianProcessRegressor] | None = None
         self._dirty: bool = False
         self._prior_std: float = 0.05
+        self._fit_count: int = 0
+        self._cached_kernels: list[object] | None = None
 
     @property
     def sample_count(self) -> int:
@@ -44,17 +46,31 @@ class GPCorrector(Corrector):
         x_train = np.vstack(self._positions)
         y_train = np.vstack(self._targets)
 
+        # Re-optimize hyperparameters periodically; reuse fitted kernels in between
+        # so online updates remain fast on low-resource hardware.
+        reoptimize = self._cached_kernels is None or len(self._positions) < 25 or (
+            self._fit_count % 25 == 0
+        )
+
         models: list[GaussianProcessRegressor] = []
+        new_kernels: list[object] = []
         for axis in range(3):
-            kernel = ConstantKernel(1e-3, (1e-6, 1e-1)) * RBF(
-                length_scale=self.config.gp_length_scale,
-                length_scale_bounds=(0.02, 2.0),
-            ) + WhiteKernel(
-                noise_level=self.config.gp_noise_level,
-                noise_level_bounds=(1e-8, 1e-2),
-            )
+            if reoptimize or self._cached_kernels is None:
+                kernel = ConstantKernel(1e-3, (1e-6, 1e-1)) * RBF(
+                    length_scale=self.config.gp_length_scale,
+                    length_scale_bounds=(0.02, 2.0),
+                ) + WhiteKernel(
+                    noise_level=self.config.gp_noise_level,
+                    noise_level_bounds=(1e-8, 1e-2),
+                )
+                optimizer: str | None = "fmin_l_bfgs_b"
+            else:
+                kernel = self._cached_kernels[axis]
+                optimizer = None
+
             gpr = GaussianProcessRegressor(
                 kernel=kernel,
+                optimizer=optimizer,
                 n_restarts_optimizer=0,
                 random_state=self.seed + axis,
                 normalize_y=False,
@@ -63,7 +79,10 @@ class GPCorrector(Corrector):
                 warnings.simplefilter("ignore", ConvergenceWarning)
                 gpr.fit(x_train, y_train[:, axis])
             models.append(gpr)
+            new_kernels.append(gpr.kernel_)
         self._models = models
+        self._cached_kernels = new_kernels
+        self._fit_count += 1
         self._dirty = False
 
     def predict_raw(self, position: FloatArray) -> tuple[FloatArray, FloatArray]:
@@ -120,9 +139,19 @@ class GPCorrector(Corrector):
         _, std = self.predict_raw(position)
         return std
 
+    def replace_all_targets(
+        self, positions: list[FloatArray], targets: list[FloatArray]
+    ) -> None:
+        """Replace training points while preserving cached kernel hyperparameters."""
+        self._positions = [p.copy() for p in positions[-self._buffer.max_size :]]
+        self._targets = [t.copy() for t in targets[-self._buffer.max_size :]]
+        self._dirty = True
+
     def reset(self) -> None:
         self._buffer.clear()
         self._positions.clear()
         self._targets.clear()
         self._models = None
         self._dirty = False
+        self._cached_kernels = None
+        self._fit_count = 0

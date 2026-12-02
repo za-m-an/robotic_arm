@@ -40,6 +40,10 @@ All commands accept `--config <path>` (defaults to `config.yaml`).
    ```bash
    robot-learning demo
    ```
+4. **Simulate on a large realistic dataset & generate 3D visuals** (streams 2,000 episodes with nonlinear gravity sag + LiDAR multipath outliers, outputs `data/real_sim_dataset.jsonl`, `outputs/system_visualization.png`, and `outputs/grasp_animation.gif`):
+   ```bash
+   robot-learning simulate-dataset
+   ```
 
 ## Architecture & Interfaces
 

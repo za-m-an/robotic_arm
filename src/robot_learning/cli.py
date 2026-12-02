@@ -9,6 +9,7 @@ from pathlib import Path
 from robot_learning.config import AppConfig, load_config
 from robot_learning.controller import GraspController
 from robot_learning.corrector import BiasCorrector, Corrector, GPCorrector, HybridCorrector
+from robot_learning.dataset import generate_dataset, simulate_on_dataset
 from robot_learning.experience import ExperienceBuffer
 from robot_learning.metrics import (
     BenchmarkMetrics,
@@ -17,6 +18,7 @@ from robot_learning.metrics import (
     plot_learning_curve,
 )
 from robot_learning.sim.numpy_sim import NumpyArmSim, NumpyLidarSim, NumpySimWorld
+from robot_learning.visualize import render_grasp_animation, render_system_visualization
 
 
 def build_corrector(
@@ -107,6 +109,15 @@ def main(argv: list[str] | None = None) -> int:
     p_demo = sub.add_parser("demo", help="Run 1-shot + position-dependent distortion demo")
     p_demo.add_argument("--output", type=Path, default=None, help="Learning curve PNG path")
 
+    p_ds = sub.add_parser(
+        "simulate-dataset",
+        help="Generate realistic dataset, simulate Bias vs Hybrid, and render visuals",
+    )
+    p_ds.add_argument("--episodes", type=int, default=None, help="Number of dataset episodes")
+    p_ds.add_argument("--dataset", type=Path, default=None, help="Output JSONL dataset path")
+    p_ds.add_argument("--output-png", type=Path, default=None, help="4-panel PNG output path")
+    p_ds.add_argument("--output-gif", type=Path, default=None, help="3D animation GIF output path")
+
     args = parser.parse_args(argv)
     config = load_config(args.config)
 
@@ -170,6 +181,23 @@ def main(argv: list[str] | None = None) -> int:
             comparison=("Bias-Only (Distorted)", bias_dist, "Hybrid (Distorted)", hybrid_dist),
         )
         print(f"Saved demo learning curve to {saved}")
+        return 0
+
+    if args.command == "simulate-dataset":
+        ds_path = generate_dataset(
+            config,
+            output_path=args.dataset,
+            num_episodes=args.episodes,
+        )
+        print(f"Generated realistic dataset at {ds_path}")
+        sim_res = simulate_on_dataset(config, dataset_path=ds_path)
+        _print_metrics("Dataset Simulation: Bias-Only", sim_res.bias_metrics)
+        _print_metrics("Dataset Simulation: Hybrid (Bias+GP)", sim_res.hybrid_metrics)
+
+        png_path = render_system_visualization(config, sim_res, output_path=args.output_png)
+        gif_path = render_grasp_animation(config, output_path=args.output_gif)
+        print(f"Saved system visualization to {png_path}")
+        print(f"Saved 3D grasp animation to {gif_path}")
         return 0
 
     return 1
