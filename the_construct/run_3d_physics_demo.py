@@ -1,11 +1,9 @@
 """Standalone 3D PyBullet physics demo for The Construct (with real-time motion).
 
-Run in The Construct terminal:
-    python3 the_construct/run_3d_physics_demo.py --episodes 5
-
-Then open the 'Graphical Tools' window in The Construct to watch the 3D KUKA arm
-attempt to grasp the object, miss on Attempt 1, measure the error with its
-hand-mounted LiDAR ray, learn online, and succeed on Attempt 2+.
+Uses PyBullet in `p.DIRECT` mode for 100% reliable 3D rigid-body physics (avoiding
+Docker/VNC MIT-SHM X11 crashes), while rendering the live 3D KUKA arm link poses
+and LiDAR ray in a Matplotlib 3D window (in Graphical Tools) and saving an
+animated GIF to `outputs/construct_3d_motion.gif`.
 """
 
 # ruff: noqa: E402
@@ -13,16 +11,18 @@ hand-mounted LiDAR ray, learn online, and succeed on Attempt 2+.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
-import time
 from pathlib import Path
+from typing import Any
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SRC_DIR = _REPO_ROOT / "src"
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
+import matplotlib
 import numpy as np
 
 from robot_learning.config import AppConfig, load_config
@@ -44,34 +44,23 @@ except ImportError:
 
 
 class ConstructPyBulletScene:
-    """3D PyBullet physics scene with a KUKA arm, table, cube, and LiDAR ray."""
+    """3D PyBullet physics scene with a KUKA arm, cube, and LiDAR measurement."""
 
-    def __init__(self, config: AppConfig, use_gui: bool = True, seed: int = 42) -> None:
+    def __init__(self, config: AppConfig, seed: int = 42) -> None:
         if not HAS_PYBULLET or p is None or pybullet_data is None:
             raise ImportError(
                 "pybullet is required for the 3D physics demo. Install with:\n"
-                "  pip install pybullet"
+                "  python3 -m pip install pybullet"
             )
 
         self.config = config
-        self.use_gui = use_gui
         self._rng = np.random.default_rng(seed)
         self._sim_time = 0.0
-        self._debug_line_id: int | None = None
+        self.trajectory_frames: list[dict[str, Any]] = []
 
-        mode = p.GUI if use_gui else p.DIRECT
-        self.client_id: int = int(p.connect(mode))
+        self.client_id: int = int(p.connect(p.DIRECT))
         p.setAdditionalSearchPath(pybullet_data.getDataPath(), physicsClientId=self.client_id)
         p.setGravity(0.0, 0.0, -9.81, physicsClientId=self.client_id)
-
-        if use_gui:
-            p.resetDebugVisualizerCamera(
-                cameraDistance=1.35,
-                cameraYaw=45.0,
-                cameraPitch=-28.0,
-                cameraTargetPosition=[0.35, 0.0, 0.20],
-                physicsClientId=self.client_id,
-            )
 
         p.loadURDF("plane.urdf", physicsClientId=self.client_id)
         self.arm_id: int = int(
@@ -85,7 +74,6 @@ class ConstructPyBulletScene:
         self.num_joints: int = int(p.getNumJoints(self.arm_id, physicsClientId=self.client_id))
         self.ee_link_idx: int = self.num_joints - 1
 
-        # Target object (small cube)
         self.object_pos = np.array([0.45, 0.05, 0.25], dtype=np.float64)
         self.cube_id: int = int(
             p.loadURDF(
@@ -99,8 +87,19 @@ class ConstructPyBulletScene:
         self._cal_offset = np.asarray(config.sim.calibration_offset, dtype=np.float64)
         self._scale_ref = np.asarray(config.sim.scale_reference, dtype=np.float64)
         self.move_arm_to_pose(
-            np.asarray(self.config.sim.home_position, dtype=np.float64), inject_error=False
+            np.asarray(config.sim.home_position, dtype=np.float64),
+            inject_error=False,
+            record=False,
         )
+
+    def get_link_positions(self) -> FloatArray:
+        """Return 3D positions of the base and every KUKA link from PyBullet."""
+        assert p is not None
+        pts = [[0.0, 0.0, 0.0]]
+        for j in range(self.num_joints):
+            state = p.getLinkState(self.arm_id, j, physicsClientId=self.client_id)
+            pts.append(list(state[0]))
+        return np.asarray(pts, dtype=np.float64)
 
     def reset_object(self) -> FloatArray:
         """Place the target cube at a new random reachable position."""
@@ -115,7 +114,9 @@ class ConstructPyBulletScene:
             physicsClientId=self.client_id,
         )
         self.move_arm_to_pose(
-            np.asarray(self.config.sim.home_position, dtype=np.float64), inject_error=False
+            np.asarray(self.config.sim.home_position, dtype=np.float64),
+            inject_error=False,
+            record=False,
         )
         out: FloatArray = self.object_pos.copy()
         return out
@@ -132,7 +133,9 @@ class ConstructPyBulletScene:
         )
         return np.asarray([s[0] for s in states], dtype=np.float64)
 
-    def move_arm_to_pose(self, target_xyz: FloatArray, inject_error: bool = True) -> FloatArray:
+    def move_arm_to_pose(
+        self, target_xyz: FloatArray, inject_error: bool = True, record: bool = True
+    ) -> FloatArray:
         """Move the 3D KUKA arm in PyBullet physics toward `target_xyz`."""
         assert p is not None
         target = np.asarray(target_xyz, dtype=np.float64)
@@ -161,21 +164,41 @@ class ConstructPyBulletScene:
                 physicsClientId=self.client_id,
             )
 
-        steps = 80 if self.use_gui else 40
-        for _ in range(steps):
+        for step_idx in range(60):
             p.stepSimulation(physicsClientId=self.client_id)
-            if self.use_gui:
-                time.sleep(1.0 / 120.0)
             self._sim_time += 1.0 / 120.0
+            if record and step_idx % 10 == 0:
+                self.trajectory_frames.append(
+                    {
+                        "links": self.get_link_positions(),
+                        "obj": self.object_pos.copy(),
+                        "status": "Moving...",
+                    }
+                )
 
+        if record:
+            self.trajectory_frames.append(
+                {
+                    "links": self.get_link_positions(),
+                    "obj": self.object_pos.copy(),
+                    "status": "Reached target",
+                }
+            )
         return self.get_ee_position()
 
     def close_gripper(self) -> GripResult:
         ee = self.get_ee_position()
         dist = float(np.linalg.norm(ee - self.object_pos))
-        # Allow slightly larger visual tolerance for KUKA link center vs cube center
         tol = max(self.config.sim.grasp_tolerance, 0.015)
-        if dist < tol:
+        success = dist < tol
+        if self.trajectory_frames:
+            self.trajectory_frames[-1]["status"] = (
+                f"GRASP SUCCEEDED ({dist * 1000:.1f} mm)"
+                if success
+                else f"MISSED ({dist * 1000:.1f} mm) -> Learning"
+            )
+            self.trajectory_frames[-1]["success"] = success
+        if success:
             return GripResult(
                 success=True,
                 gripper_width=self.config.sim.gripper_object_width,
@@ -190,20 +213,7 @@ class ConstructPyBulletScene:
         )
 
     def measure_lidar(self) -> LidarReading:
-        assert p is not None
         ee = self.get_ee_position()
-        if self.use_gui:
-            if self._debug_line_id is not None:
-                p.removeUserDebugItem(self._debug_line_id, physicsClientId=self.client_id)
-            self._debug_line_id = int(
-                p.addUserDebugLine(
-                    ee.tolist(),
-                    self.object_pos.tolist(),
-                    lineColorRGB=[1.0, 0.4, 0.0],
-                    lineWidth=2.5,
-                    physicsClientId=self.client_id,
-                )
-            )
         rel = self.object_pos - ee
         noisy = rel + self._rng.normal(0.0, self.config.sim.lidar_noise_std, size=3)
         dist = max(float(np.linalg.norm(noisy)), 1e-12)
@@ -233,7 +243,7 @@ class ConstructArmAdapter(ArmInterface):
         return Pose(position=self._scene.get_ee_position())
 
     def move_to(self, target_xyz: FloatArray) -> FloatArray:
-        return self._scene.move_arm_to_pose(target_xyz, inject_error=True)
+        return self._scene.move_arm_to_pose(target_xyz, inject_error=True, record=True)
 
     def close_gripper(self) -> GripResult:
         return self._scene.close_gripper()
@@ -249,6 +259,71 @@ class ConstructLidarAdapter(LidarInterface):
         return self._scene.measure_lidar()
 
 
+def _render_frames(frames: list[dict[str, Any]], output_gif: Path, show_live: bool) -> None:
+    if not frames:
+        return
+    if not show_live:
+        matplotlib.use("Agg")
+
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FuncAnimation, PillowWriter
+
+    output_gif.parent.mkdir(parents=True, exist_ok=True)
+    fig = plt.figure(figsize=(7, 6), dpi=100)
+    ax = fig.add_subplot(1, 1, 1, projection="3d")
+
+    def _draw(idx: int) -> list[Any]:
+        ax.cla()
+        fr = frames[idx]
+        links: FloatArray = fr["links"]
+        obj: FloatArray = fr["obj"]
+        ee = links[-1]
+
+        ax.plot(
+            links[:, 0],
+            links[:, 1],
+            links[:, 2],
+            color="black",
+            linewidth=3.5,
+            marker="o",
+            markersize=5,
+            label="KUKA 3D Arm",
+        )
+        ax.scatter([obj[0]], [obj[1]], [obj[2]], color="tab:blue", s=90, label="Target Cube")
+        ax.plot(
+            [ee[0], obj[0]],
+            [ee[1], obj[1]],
+            [ee[2], obj[2]],
+            color="tab:orange",
+            linestyle=":",
+            linewidth=1.8,
+            label="LiDAR Ray",
+        )
+        if fr.get("success") is True:
+            ax.scatter([ee[0]], [ee[1]], [ee[2]], color="tab:green", s=120, marker="o")
+        elif fr.get("success") is False:
+            ax.scatter([ee[0]], [ee[1]], [ee[2]], color="tab:red", s=120, marker="x")
+
+        ax.set_xlim(-0.1, 0.7)
+        ax.set_ylim(-0.4, 0.4)
+        ax.set_zlim(0.0, 0.9)
+        ax.set_xlabel("X (m)")
+        ax.set_ylabel("Y (m)")
+        ax.set_zlabel("Z (m)")
+        ax.set_title(f"PyBullet 3D Physics | {fr['status']}")
+        ax.legend(loc="upper left", fontsize=8)
+        return []
+
+    anim = FuncAnimation(fig, _draw, frames=len(frames), interval=140, blit=False)
+    anim.save(output_gif, writer=PillowWriter(fps=7))
+    print(f"Saved 3D PyBullet motion GIF to {output_gif}")
+
+    if show_live:
+        with contextlib.suppress(Exception):
+            plt.show()
+    plt.close(fig)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="3D PyBullet Physics Demo for The Construct")
     parser.add_argument(
@@ -260,15 +335,20 @@ def main() -> int:
     parser.add_argument(
         "--headless",
         action="store_true",
-        help="Run without GUI (auto-selected if DISPLAY is unset)",
+        help="Do not open live Matplotlib window (still saves GIF)",
+    )
+    parser.add_argument(
+        "--output-gif",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "outputs" / "construct_3d_motion.gif",
     )
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    use_gui = (not args.headless) and bool(os.environ.get("DISPLAY"))
-    print(f"Starting 3D PyBullet Physics Demo (GUI={use_gui}, episodes={args.episodes})")
+    show_live = (not args.headless) and bool(os.environ.get("DISPLAY"))
+    print(f"Starting 3D PyBullet Physics Demo (episodes={args.episodes}, live_window={show_live})")
 
-    scene = ConstructPyBulletScene(cfg, use_gui=use_gui, seed=cfg.seed)
+    scene = ConstructPyBulletScene(cfg, seed=cfg.seed)
     arm = ConstructArmAdapter(scene)
     lidar = ConstructLidarAdapter(scene)
     corrector = HybridCorrector(
@@ -293,8 +373,11 @@ def main() -> int:
                     f"  Attempt {att.attempt_index}: success={att.success} | "
                     f"error={err_mm:.1f} mm"
                 )
+        frames = list(scene.trajectory_frames)
     finally:
         scene.close()
+
+    _render_frames(frames, output_gif=args.output_gif, show_live=show_live)
     return 0
 
 
