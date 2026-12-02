@@ -1,0 +1,60 @@
+seed: 42
+
+sim:
+  backend: "numpy"
+  home_position: [0.15, 0.0, 0.30]
+  workspace_min: [0.25, -0.25, 0.05]
+  workspace_max: [0.55, 0.25, 0.35]
+  calibration_offset: [0.025, -0.015, 0.010]
+  scale_error: 0.02
+  scale_reference: [0.40, 0.0, 0.20]
+  lidar_noise_std: 0.003
+  actuator_noise_std: 0.001
+  grasp_tolerance: 0.010
+  gripper_open_width: 0.08
+  gripper_object_width: 0.04
+  gripper_success_force: 15.0
+
+perception:
+  num_readings: 5
+  sensor_to_arm_rotation:
+    - [1.0, 0.0, 0.0]
+    - [0.0, 1.0, 0.0]
+    - [0.0, 0.0, 1.0]
+  sensor_to_arm_translation: [0.0, 0.0, 0.0]
+  max_lidar_range: 2.0
+
+arm:
+  link1_length: 0.20
+  link2_length: 0.35
+  link3_length: 0.35
+  base_height: 0.10
+  ik_damping: 0.01
+  ik_max_iters: 200
+  ik_tolerance: 1.0e-7
+
+safety:
+  workspace_min: [0.05, -0.45, 0.02]
+  workspace_max: [0.70, 0.45, 0.55]
+  max_step_size: 0.80
+  max_correction_m: 0.10
+
+experience:
+  max_size: 200
+
+corrector:
+  type: "hybrid"
+  bias_process_noise: 1.0e-6
+  bias_measurement_noise: 9.0e-6
+  bias_initial_variance: 1.0e-2
+  gp_length_scale: 0.15
+  gp_noise_level: 1.0e-5
+  gp_min_samples: 5
+  gp_uncertainty_shrink_scale: 0.05
+
+controller:
+  max_attempts: 5
+
+benchmark:
+  num_episodes: 500
+  output_plot_path: "outputs/learning_curve.png"
