@@ -30,6 +30,7 @@ from robot_learning.controller import GraspController
 from robot_learning.corrector import HybridCorrector
 from robot_learning.experience import ExperienceBuffer
 from robot_learning.interfaces import ArmInterface, LidarInterface
+from robot_learning.planner import SafetyViolationError, UnreachableTargetError
 from robot_learning.types import FloatArray, GripResult, LidarReading, Pose
 
 try:
@@ -104,8 +105,11 @@ class ConstructPyBulletScene:
     def reset_object(self) -> FloatArray:
         """Place the target cube at a new random reachable position."""
         assert p is not None
-        ws_min = np.asarray(self.config.sim.workspace_min, dtype=np.float64)
-        ws_max = np.asarray(self.config.sim.workspace_max, dtype=np.float64)
+        ws_min = np.asarray(self.config.sim.workspace_min, dtype=np.float64).copy()
+        ws_max = np.asarray(self.config.sim.workspace_max, dtype=np.float64).copy()
+        # Keep KUKA target above table/floor clearance so joints do not collide with plane.urdf
+        ws_min[2] = max(ws_min[2], 0.15)
+        ws_max[2] = max(ws_max[2], 0.40)
         self.object_pos = self._rng.uniform(ws_min, ws_max)
         p.resetBasePositionAndOrientation(
             self.cube_id,
@@ -152,6 +156,8 @@ class ConstructPyBulletScene:
             self.arm_id,
             self.ee_link_idx,
             physical_target.tolist(),
+            maxNumIterations=200,
+            residualThreshold=1e-5,
             physicsClientId=self.client_id,
         )
         for j in range(self.num_joints):
@@ -160,14 +166,16 @@ class ConstructPyBulletScene:
                 jointIndex=j,
                 controlMode=p.POSITION_CONTROL,
                 targetPosition=float(joint_poses[j]),
-                force=200.0,
+                force=500.0,
+                positionGain=0.35,
+                velocityGain=1.0,
                 physicsClientId=self.client_id,
             )
 
-        for step_idx in range(60):
+        for step_idx in range(150):
             p.stepSimulation(physicsClientId=self.client_id)
             self._sim_time += 1.0 / 120.0
-            if record and step_idx % 10 == 0:
+            if record and step_idx % 15 == 0 and len(self.trajectory_frames) < 250:
                 self.trajectory_frames.append(
                     {
                         "links": self.get_link_positions(),
@@ -175,8 +183,13 @@ class ConstructPyBulletScene:
                         "status": "Moving...",
                     }
                 )
+            if (
+                step_idx >= 30
+                and float(np.linalg.norm(self.get_ee_position() - physical_target)) < 5e-4
+            ):
+                break
 
-        if record:
+        if record and len(self.trajectory_frames) < 250:
             self.trajectory_frames.append(
                 {
                     "links": self.get_link_positions(),
@@ -362,7 +375,11 @@ def main() -> int:
     try:
         for ep in range(1, args.episodes + 1):
             obj = scene.reset_object()
-            outcome = controller.run_episode()
+            try:
+                outcome = controller.run_episode()
+            except (SafetyViolationError, UnreachableTargetError) as exc:
+                print(f"Episode {ep}/{args.episodes} | safety stop: {exc}")
+                continue
             print(
                 f"Episode {ep}/{args.episodes} | object={obj.round(3).tolist()} | "
                 f"success={outcome.success} | attempts={len(outcome.attempts)}"
