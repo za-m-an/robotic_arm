@@ -47,8 +47,8 @@ class SimConfig:
     def validate(self) -> None:
         if self.backend not in {"numpy", "pybullet"}:
             raise ValueError(f"sim.backend must be 'numpy' or 'pybullet', got {self.backend!r}")
-        for lo, hi in zip(self.workspace_min, self.workspace_max, strict=True):
-            if lo >= hi:
+        for i in range(3):
+            if self.workspace_min[i] >= self.workspace_max[i]:
                 raise ValueError("sim.workspace_min must be strictly less than sim.workspace_max")
         if self.lidar_noise_std < 0.0:
             raise ValueError("sim.lidar_noise_std must be >= 0")
@@ -120,8 +120,8 @@ class SafetyConfig:
     max_correction_m: float = 0.10
 
     def validate(self) -> None:
-        for lo, hi in zip(self.workspace_min, self.workspace_max, strict=True):
-            if lo >= hi:
+        for i in range(3):
+            if self.workspace_min[i] >= self.workspace_max[i]:
                 raise ValueError(
                     "safety.workspace_min must be strictly less than safety.workspace_max"
                 )

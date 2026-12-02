@@ -16,11 +16,14 @@ This folder contains a standalone 3D physics script ([run_3d_physics_demo.py](ru
    cd robotic_arm
    ```
 
-3. **Install Dependencies (including PyBullet)**
+3. **Create a Virtual Environment & Install Dependencies (including PyBullet)**
+   *(The Construct's system Python is read-only, so use a local `.venv`.)*
    ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   python3 -m pip install --upgrade pip
    python3 -m pip install -e . pybullet
    ```
-   *(If your environment has an older `pip` or offline editable issues, you can also install dependencies directly without `-e .`: `python3 -m pip install numpy scipy scikit-learn matplotlib pyyaml pybullet` — `run_3d_physics_demo.py` automatically adds `src/` to `sys.path`.)*
 
 4. **Run the 3D Physics Demo**
    ```bash

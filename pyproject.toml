@@ -7,7 +7,7 @@ name = "robot-learning"
 version = "0.1.0"
 description = "Few-shot online grasp-learning system for a robotic arm with hand-mounted LiDAR"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.8"
 dependencies = [
     "numpy>=1.24",
     "scipy>=1.10",
